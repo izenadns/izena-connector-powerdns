@@ -4,68 +4,157 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/izenadns/izena-connector-interface/abi"
 	"github.com/izenadns/izena-connector-interface/connector"
 )
 
-func TestDispatchRoutesProviderAndZoneOperations(t *testing.T) {
+func TestDispatchPowerDNSOperation(t *testing.T) {
+	settings := map[string]string{baseURLKey: "https://dns.example.test/", serverIDKey: "fixture"}
 	calls := 0
-	p := Provider{HTTP: func(_ context.Context, request abi.HTTPRequest) (abi.HTTPResponse, error) {
+	exchange := func(_ context.Context, req abi.HTTPRequest) (Response, error) {
 		calls++
-		if request.Method != http.MethodGet || !reflect.DeepEqual(request.Parts, []string{"health"}) ||
-			request.Limit != 4096 || request.Headers.Get("Accept") != "application/json" {
-			t.Fatal("unexpected example health request")
+		if req.Method != http.MethodGet || !slices.Equal(req.Parts, []string{"api", "v1", "servers", "fixture"}) {
+			t.Fatal("unexpected upstream probe route")
 		}
-		return abi.HTTPResponse{Status: http.StatusOK, Body: []byte(`{"version":"1.0.0"}`)}, nil
-	}}
-	settings := map[string]string{baseURLKey: "https://dns.example.test"}
-	tests := []struct {
-		op    abi.Operation
-		input string
-		want  any
-		err   error
-	}{
-		{op: abi.Describe, want: p.Manifest()},
-		{op: abi.PrepareSettings, want: connector.PreparedSettings{Settings: settings, TargetKey: settings[baseURLKey]}},
-		{op: abi.Probe, want: connector.Profile{DaemonType: providerName, Version: "1.0.0"}},
-		{op: abi.Capabilities, want: connector.ServerCapabilities{Provider: providerID, RecordModel: connector.RecordModelRRsets, RecordTypes: []string{"A"}, DNSSEC: unsupportedDNSSEC()}},
-		{op: abi.ListZonesPage, input: `{"Limit":1}`, want: connector.Page[connector.ZoneMetadata]{
-			Items: []connector.ZoneMetadata{{ID: exampleZoneID, Name: exampleZone, Kind: "example"}},
-		}},
-		{op: abi.GetZone, want: zone()},
-		{op: abi.GetZoneMetadata, want: connector.ZoneMetadata{ID: exampleZoneID, Name: exampleZone, Kind: "example"}},
-		{op: abi.CheckZoneExists},
-		{op: abi.GetRRset, want: rrset()},
-		{op: abi.GetDNSSEC, err: connector.ErrUnsupported},
-		{op: abi.SetDNSSEC, input: "true", err: connector.ErrUnsupported},
-		{op: abi.CreateZone, input: `{"Name":"new.example.test."}`, err: connector.ErrUnsupported},
-		{op: abi.UpdateZone, input: `{"Kind":"example"}`, want: connector.ZoneUpdateResult{}, err: connector.ErrUnsupported},
-		{op: abi.DeleteZone, err: connector.ErrUnsupported},
-		{op: abi.ReplaceRRset, input: `{"Name":"www.example.test.","Type":"A","TTL":300}`, err: connector.ErrUnsupported},
-		{op: abi.DeleteRRset, err: connector.ErrUnsupported},
-		{op: abi.RectifyZone, err: connector.ErrUnsupported},
-		{op: abi.NotifyZone, err: connector.ErrUnsupported},
-		{op: abi.AxfrZone, err: connector.ErrUnsupported},
-		{op: "unknown_operation", err: connector.ErrUnsupported},
+		return Response{StatusCode: http.StatusOK, Body: []byte(`{"daemon_type":"authoritative","version":"5.1.0"}`)}, nil
 	}
-	for _, test := range tests {
-		t.Run(string(test.op), func(t *testing.T) {
-			got, err := Dispatch(t.Context(), p, abi.Request{
-				Operation: test.op, Input: []byte(test.input), Settings: settings,
-				ZoneID: exampleZoneID, Name: "www." + exampleZone, Type: "A",
-			})
-			if !errors.Is(err, test.err) {
-				t.Fatalf("error = %v, want %v", err, test.err)
-			}
-			if test.want != nil && !reflect.DeepEqual(got, test.want) {
-				t.Fatalf("result = %#v, want %#v", got, test.want)
-			}
-		})
+	result, err := Dispatch(t.Context(), abi.Request{Operation: abi.Describe}, nil)
+	manifest, ok := result.(abi.Manifest)
+	if err != nil || !ok || manifest.Description.ID != providerID {
+		t.Fatalf("Describe result = %+v, %v", result, err)
+	}
+	result, err = Dispatch(t.Context(), abi.Request{Operation: abi.PrepareSettings, Settings: settings}, nil)
+	prepared, ok := result.(connector.PreparedSettings)
+	if err != nil || !ok || prepared.TargetKey != "https://dns.example.test\nfixture" {
+		t.Fatalf("PrepareSettings result = %+v, %v", result, err)
+	}
+	result, err = Dispatch(t.Context(), abi.Request{Operation: abi.Probe, Settings: settings}, exchange)
+	if err != nil || result != (connector.Profile{DaemonType: "Authoritative", Version: "5.1.0"}) {
+		t.Fatalf("Probe result = %+v, %v", result, err)
+	}
+	if _, err := Dispatch(t.Context(), abi.Request{
+		Operation: abi.CreateZone, Settings: settings, Input: []byte("{"),
+	}, exchange); !errors.Is(err, connector.ErrValidation) {
+		t.Fatalf("malformed CreateZone input = %v, want validation error", err)
+	}
+	if _, err := Dispatch(t.Context(), abi.Request{
+		Operation: "unknown_operation", Settings: settings,
+	}, exchange); !errors.Is(err, connector.ErrUnsupported) {
+		t.Fatalf("unknown operation = %v, want unsupported", err)
 	}
 	if calls != 1 {
 		t.Fatalf("upstream calls = %d, want one probe request", calls)
+	}
+}
+
+func TestDispatchRejectsCatalogMutationsBeforeWriting(t *testing.T) {
+	for _, test := range []struct {
+		operation abi.Operation
+		input     string
+	}{
+		{operation: abi.UpdateZone, input: `{"Kind":"primary"}`},
+		{operation: abi.DeleteZone},
+		{operation: abi.RectifyZone},
+		{operation: abi.NotifyZone},
+		{operation: abi.AxfrZone},
+		{operation: abi.SetDNSSEC, input: `true`},
+		{operation: abi.PatchZoneSettings, input: `{"Set":{"soa_edit_api":{"String":"INCREASE"}}}`},
+		{operation: abi.ReplaceRRset, input: `{"Name":"catalog.example.","Type":"A","TTL":300,"Records":[{"Content":"192.0.2.1"}]}`},
+		{operation: abi.DeleteRRset},
+	} {
+		t.Run(string(test.operation), func(t *testing.T) {
+			reads := 0
+			exchange := func(_ context.Context, request abi.HTTPRequest) (Response, error) {
+				if request.Method != http.MethodGet || request.Query.Get("rrsets") != "false" ||
+					!slices.Equal(request.Parts, []string{"api", "v1", "servers", "fixture", "zones", "catalog.example."}) {
+					t.Fatalf("unexpected request: %s %v", request.Method, request.Parts)
+				}
+				reads++
+				return Response{StatusCode: http.StatusOK, Body: []byte(`{"id":"catalog.example.","name":"catalog.example.","kind":"Producer","dnssec":false}`)}, nil
+			}
+			_, err := Dispatch(t.Context(), abi.Request{
+				Operation: test.operation, ZoneID: "catalog.example.",
+				Settings: map[string]string{baseURLKey: "https://dns.example.test/", serverIDKey: "fixture"},
+				Name:     "catalog.example.", Type: "A", Input: []byte(test.input),
+			}, exchange)
+			if reads != 1 || !errors.Is(err, connector.ErrUnsupported) {
+				t.Fatalf("%s = %v after %d reads, want unsupported after one metadata read", test.operation, err, reads)
+			}
+		})
+	}
+}
+
+func TestDispatchSeparatesReadOnlyFromUnavailableMutationCapabilities(t *testing.T) {
+	for _, fixture := range []struct {
+		name   string
+		status int
+		config string
+		want   error
+	}{
+		{"read-only", http.StatusOK, `[{"name":"launch","value":"bind"}]`, connector.ErrUnsupported},
+		{"unavailable", http.StatusServiceUnavailable, `{}`, connector.ErrUnavailable},
+		{"malformed", http.StatusOK, `{}`, connector.ErrUnavailable},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			for _, operation := range []abi.Operation{abi.GetZoneMetadata, abi.DeleteZone, abi.RectifyZone, abi.NotifyZone} {
+				t.Run(string(operation), func(t *testing.T) {
+					writes := 0
+					exchange := func(_ context.Context, req abi.HTTPRequest) (Response, error) {
+						path := req.Parts[4:]
+						switch {
+						case req.Method == http.MethodGet && slices.Equal(path, []string{"zones", "example.test."}) && req.Query.Get("rrsets") == "false":
+							return Response{StatusCode: http.StatusOK, Body: []byte(`{"id":"example.test.","name":"example.test.","kind":"Primary","dnssec":true}`)}, nil
+						case req.Method == http.MethodGet && slices.Equal(path, []string{"config"}):
+							return Response{StatusCode: fixture.status, Body: []byte(fixture.config)}, nil
+						case req.Method == http.MethodPut && slices.Equal(path, []string{"zones", "example.test.", "notify"}):
+							writes++
+							return Response{StatusCode: http.StatusNoContent}, nil
+						default:
+							t.Fatalf("unexpected request: %s %v", req.Method, req.Parts)
+							return Response{}, nil
+						}
+					}
+					value, err := Dispatch(t.Context(), abi.Request{
+						Operation: operation, ZoneID: "example.test.",
+						Settings: map[string]string{baseURLKey: "https://dns.example.test/", serverIDKey: "fixture"},
+					}, exchange)
+					switch operation {
+					case abi.GetZoneMetadata:
+						metadata, ok := value.(connector.ZoneMetadata)
+						if err != nil || !ok || metadata.ID != "example.test." || metadata.DNSSEC == nil || !*metadata.DNSSEC ||
+							metadata.DeleteZone || metadata.MutationCapabilitiesUnavailable != errors.Is(fixture.want, connector.ErrUnavailable) ||
+							!slices.Equal(metadata.Actions, []connector.ZoneAction{connector.ActionNotify}) {
+							t.Fatalf("GetZoneMetadata() = %+v, %v", value, err)
+						}
+					case abi.NotifyZone:
+						if err != nil || writes != 1 {
+							t.Fatalf("NotifyZone() = %v after %d writes", err, writes)
+						}
+					default:
+						if !errors.Is(err, fixture.want) || writes != 0 {
+							t.Fatalf("%s = %v after %d writes, want %v", operation, err, writes, fixture.want)
+						}
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestGetZoneMetadataReturnsCanceledCapabilityRead(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	client := &Client{exchange: func(ctx context.Context, req abi.HTTPRequest) (Response, error) {
+		if slices.Equal(req.Parts, []string{"config"}) {
+			cancel()
+			return Response{}, ctx.Err()
+		}
+		return Response{StatusCode: http.StatusOK, Body: []byte(`{"id":"example.test.","name":"example.test.","kind":"Native"}`)}, nil
+	}}
+	if _, err := client.GetZoneMetadata(ctx, "example.test."); !errors.Is(err, context.Canceled) {
+		t.Fatalf("GetZoneMetadata() = %v, want context cancellation", err)
 	}
 }

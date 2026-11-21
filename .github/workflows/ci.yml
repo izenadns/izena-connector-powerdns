@@ -97,10 +97,16 @@ jobs:
     needs: unit
     runs-on: ubuntu-26.04
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        pdns: ['5.0', '5.1']
+    env:
+      PDNS_VERSION: ${{ matrix.pdns }}
     steps:
       - *checkout
       - *setup-go
-      - name: test against the disposable HTTP fixture
+      - name: test against disposable PowerDNS servers
         run: make test-integration-fixtures
 
   release-please:
@@ -126,6 +132,7 @@ jobs:
       - name: run release please
         uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         with:
+          # A PAT lets generated pull requests trigger workflows.
           token: ${{ steps.app-token.outputs.token }}
           config-file: release-please-config.json
           manifest-file: release-please-manifest.json
