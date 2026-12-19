@@ -80,3 +80,6 @@ release-checksums: $(addsuffix .sha256,$(RELEASE_ARCHIVES) $(RELEASE_SBOMS)) ## 
 	@cd "$(@D)" && checksum="$$($(SHA256) -- "$(<F)")" && printf '%s\n' "$$checksum" > "$(@F)"
 
 ci: bootstrap fmt-check lint security module-check test test-integration-fixtures ## Run the connector CI checks.
+
+# Keep provider-specific commands alongside their fixtures.
+-include dev/targets.mk

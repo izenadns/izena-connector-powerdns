@@ -11,7 +11,8 @@ make test-integration-fixtures
 make build
 ```
 
-Set `PDNS_VERSION=5.0` or `PDNS_VERSION=5.1` to select the integration fixture.
+`make test-integration-fixtures` runs PowerDNS 5.0 and 5.1 in sequence.
+Set `PDNS_VERSION=5.0` or `PDNS_VERSION=5.1` to run a single version.
 
 `make build` writes the Wasm artifact and its `.sha256` file. Run
 `make artifact-path` for the artifact path and `make help` for other commands.
