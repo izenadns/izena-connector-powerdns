@@ -18,7 +18,7 @@ help: ## Show the connector development commands.
 
 bootstrap: ## Check the Go toolchain.
 	@go_version="$$(go env GOVERSION)"; \
-	test "$$go_version" = go1.27.4 || { echo "Go 1.27.4 is required (found $$go_version)" >&2; exit 1; }
+	test "$$go_version" = go1.27.5 || { echo "Go 1.27.5 is required (found $$go_version)" >&2; exit 1; }
 
 fmt: ## Format Go source.
 	@go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 fmt
