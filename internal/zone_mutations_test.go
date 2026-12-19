@@ -3,6 +3,7 @@ package internal
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -112,5 +113,36 @@ func TestUpdateAndDeleteZoneUseOneWriteEach(t *testing.T) {
 	}
 	if len(methods) != 2 || methods[0] != http.MethodPut || methods[1] != http.MethodDelete {
 		t.Fatalf("methods = %v", methods)
+	}
+}
+
+func TestSecondaryKindOnlyUpdateNeverWrites(t *testing.T) {
+	for _, kind := range []string{"Native", "Master", "Slave"} {
+		t.Run(kind, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet {
+					t.Errorf("unexpected upstream %s", r.Method)
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]string{"id": "test.", "name": "test.", "kind": kind})
+			}))
+			defer upstream.Close()
+			client, err := NewClient(Config{BaseURL: upstream.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := client.UpdateZone(t.Context(), "test.", connector.ZoneUpdateInput{Kind: "secondary"})
+			if result.Attempted || result.Previous == nil {
+				t.Fatalf("kind-only change lost prior state or attempted a write: %+v", result)
+			}
+			if kind == "Slave" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if !errors.Is(err, connector.ErrUnsupported) || !strings.Contains(connector.ErrorDetail(err), "transfer primaries") {
+				t.Fatalf("conversion without transfer primaries: %v", err)
+			}
+		})
 	}
 }

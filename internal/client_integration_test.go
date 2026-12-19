@@ -62,6 +62,16 @@ func TestPowerDNSFixtureDNSSECAndRectify(t *testing.T) {
 			}
 		})
 	}
+	checkInventory := func(signed bool) {
+		t.Helper()
+		page, err := client.ListZonesPage(t.Context(), connector.PageInput{Limit: 100})
+		if err != nil || !slices.ContainsFunc(page.Items, func(z connector.ZoneMetadata) bool {
+			return z.ID == zoneID && z.DNSSEC != nil && *z.DNSSEC == signed
+		}) {
+			t.Fatalf("expected inventory DNSSEC=%t: %v", signed, err)
+		}
+	}
+	checkInventory(false)
 	status, err := client.GetDNSSEC(context.Background(), zoneID)
 	if err != nil || status.Enabled {
 		t.Fatalf("initial DNSSEC status = %+v, error = %v", status, err)
@@ -76,6 +86,13 @@ func TestPowerDNSFixtureDNSSECAndRectify(t *testing.T) {
 	if len(status.Keys) == 0 {
 		t.Fatalf("secured DNSSEC keys = %+v, want PowerDNS public key metadata", status.Keys)
 	}
+	checkInventory(true)
+	signed, err := client.GetZone(t.Context(), zoneID)
+	if err != nil || !slices.ContainsFunc(signed.PublishedRRsets, func(set connector.PublishedRRset) bool {
+		return set.Name == zoneID && set.Type == "DNSKEY" && len(set.Records) > 0
+	}) {
+		t.Fatal("signed zone did not expose its public DNSKEY")
+	}
 	if err := client.RectifyZone(context.Background(), zoneID); err != nil {
 		t.Fatalf("RectifyZone() error = %v", err)
 	}
@@ -85,6 +102,74 @@ func TestPowerDNSFixtureDNSSECAndRectify(t *testing.T) {
 	status, err = client.GetDNSSEC(context.Background(), zoneID)
 	if err != nil || status.Enabled {
 		t.Fatalf("unsecured DNSSEC status = %+v, error = %v", status, err)
+	}
+}
+
+func TestPowerDNSFixtureZoneAndRRsetLifecycle(t *testing.T) {
+	client, err := NewClient(Config{BaseURL: os.Getenv("IZENA_PDNS_URL"), APIKey: os.Getenv("IZENA_PDNS_API_KEY")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	name := fmt.Sprintf("replace-%d.example.", time.Now().UnixNano())
+	input := connector.ZoneCreateInput{Name: name, Kind: "native", Settings: map[string][]string{"nameservers": {"ns1." + name}}}
+	zone, err := client.CreateZone(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cleanup := context.WithoutCancel(ctx)
+		if err := client.DeleteZone(cleanup, zone.ID); err != nil {
+			t.Errorf("DeleteZone: %v", err)
+		} else if _, err := client.GetZone(cleanup, zone.ID); !errors.Is(err, connector.ErrNotFound) {
+			t.Errorf("deleted zone: %v", err)
+		}
+	})
+	if _, err := client.CreateZone(ctx, input); !errors.Is(err, connector.ErrConflict) {
+		t.Fatalf("duplicate zone: %v", err)
+	}
+	for _, kind := range []string{"native", "primary"} {
+		if kind == "primary" {
+			result, err := client.UpdateZone(ctx, zone.ID, connector.ZoneUpdateInput{Kind: kind})
+			if err != nil || !result.Attempted {
+				t.Fatalf("conversion to primary: %+v, %v", result, err)
+			}
+		}
+		result, err := client.UpdateZone(ctx, zone.ID, connector.ZoneUpdateInput{Kind: "secondary"})
+		if !errors.Is(err, connector.ErrUnsupported) || result.Attempted {
+			t.Fatalf("conversion from %s without transfer primaries: %+v, %v", kind, result, err)
+		}
+		saved, err := client.GetZone(ctx, zone.ID)
+		if err != nil || saved.Kind != kind {
+			t.Fatalf("saved kind = %q, want %q: %v", saved.Kind, kind, err)
+		}
+	}
+	set := connector.RRsetReplaceInput{Name: "www." + name, Type: "A", TTL: 300, Records: []connector.Record{{Content: "192.0.2.1"}, {Content: "192.0.2.2"}}}
+	neighbor := connector.RRsetReplaceInput{Name: "txt." + name, Type: "TXT", TTL: 300, Records: []connector.Record{{Content: `"neighbor"`}}}
+	for _, rr := range []connector.RRsetReplaceInput{set, neighbor} {
+		if err := client.ReplaceRRset(ctx, zone.ID, rr); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set.TTL, set.Records = 120, set.Records[1:]
+	if err := client.ReplaceRRset(ctx, zone.ID, set); err != nil {
+		t.Fatal(err)
+	}
+	current, err := client.GetRRset(ctx, zone.ID, set.Name, set.Type)
+	if err != nil || current.TTL != 120 || len(current.Records) != 1 || current.Records[0].Content != "192.0.2.2" {
+		t.Fatalf("replacement = %+v, %v", current, err)
+	}
+	for range 2 {
+		if err := client.DeleteRRset(ctx, zone.ID, set.Name, set.Type); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := client.GetRRset(ctx, zone.ID, set.Name, set.Type); !errors.Is(err, connector.ErrNotFound) {
+		t.Fatalf("deleted RRset: %v", err)
+	}
+	remaining, err := client.GetRRset(ctx, zone.ID, neighbor.Name, neighbor.Type)
+	if err != nil || len(remaining.Records) != 1 || remaining.Records[0].Content != neighbor.Records[0].Content {
+		t.Fatalf("neighbor = %+v, %v", remaining, err)
 	}
 }
 
@@ -104,23 +189,60 @@ func TestPowerDNSFixtureNotifyAndAXFR(t *testing.T) {
 		t.Fatalf("secondary NewClient() error = %v", err)
 	}
 	zoneID := fmt.Sprintf("pr018-actions-%d.example.", time.Now().UnixNano())
-	if _, err := primary.CreateZone(context.Background(), connector.ZoneCreateInput{Name: zoneID, Kind: "primary", Settings: map[string][]string{"nameservers": {"ns1." + zoneID}}}); err != nil {
+	if _, err := primary.CreateZone(t.Context(), connector.ZoneCreateInput{Name: zoneID, Kind: "primary", Settings: map[string][]string{"nameservers": {"ns1." + zoneID}}}); err != nil {
 		t.Fatalf("primary CreateZone() error = %v", err)
 	}
-	t.Cleanup(func() { _ = primary.DeleteZone(context.Background(), zoneID) })
-	if err := primary.NotifyZone(context.Background(), zoneID); err != nil {
+	t.Cleanup(func() { _ = primary.DeleteZone(context.WithoutCancel(t.Context()), zoneID) })
+	if err := primary.NotifyZone(t.Context(), zoneID); err != nil {
 		t.Fatalf("NotifyZone() error = %v", err)
 	}
 	primaryIP := os.Getenv("IZENA_PDNS_PRIMARY_IP")
 	if primaryIP == "" {
-		primaryIP = "10.253.0.10"
+		primaryIP = "10.253.57.10"
 	}
-	if _, err := secondary.CreateZone(context.Background(), connector.ZoneCreateInput{Name: zoneID, Kind: "secondary", Settings: map[string][]string{"transfer_primaries": {primaryIP + ":5353"}}}); err != nil {
+	if _, err := secondary.CreateZone(t.Context(), connector.ZoneCreateInput{Name: zoneID, Kind: "secondary", Settings: map[string][]string{"transfer_primaries": {primaryIP + ":5353"}}}); err != nil {
 		t.Fatalf("secondary CreateZone() error = %v", err)
 	}
-	t.Cleanup(func() { _ = secondary.DeleteZone(context.Background(), zoneID) })
-	if err := secondary.AxfrZone(context.Background(), zoneID); err != nil {
+	t.Cleanup(func() { _ = secondary.DeleteZone(context.WithoutCancel(t.Context()), zoneID) })
+	updated, err := secondary.UpdateZone(t.Context(), zoneID, connector.ZoneUpdateInput{Kind: "secondary"})
+	if err != nil || updated.Attempted {
+		t.Fatalf("reapplying secondary kind attempted a write or failed: %+v, %v", updated, err)
+	}
+	upstream, err := secondary.Do(t.Context(), http.MethodGet, []string{"zones", zoneID}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved zoneCreateWire
+	if err := json.Unmarshal(upstream.Body, &saved); err != nil || saved.Kind != "Slave" || !slices.Equal(saved.Masters, []string{primaryIP + ":5353"}) {
+		t.Fatal("secondary kind update lost the transfer primary")
+	}
+	// The secondary could have transferred the original zone during creation.
+	name := "www." + zoneID
+	if err := primary.ReplaceRRset(t.Context(), zoneID, connector.RRsetReplaceInput{
+		Name: name, Type: "A", TTL: 300, Records: []connector.Record{{Content: "192.0.2.42"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	if err := secondary.AxfrZone(ctx, zoneID); err != nil {
 		t.Fatalf("AxfrZone() error = %v", err)
+	}
+	for {
+		current, err := secondary.GetZone(ctx, zoneID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, rrset := range current.RRsets {
+			if rrset.Name == name && rrset.Type == "A" && len(rrset.Records) == 1 && rrset.Records[0].Content == "192.0.2.42" {
+				return
+			}
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("the secondary did not receive the new RRset after AXFR")
+		case <-time.After(100 * time.Millisecond):
+		}
 	}
 }
 

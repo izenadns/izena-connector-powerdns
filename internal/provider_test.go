@@ -56,6 +56,9 @@ func TestPowerDNSTargetKeyUsesCanonicalURL(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if prepared.Settings[baseURLKey]+"\n"+serverID != prepared.TargetKey {
+			t.Fatal("saved endpoint and target key disagree")
+		}
 		return prepared.TargetKey
 	}
 
@@ -65,6 +68,7 @@ func TestPowerDNSTargetKeyUsesCanonicalURL(t *testing.T) {
 	}{
 		{"https://dns.example.test/Proxy", "HTTPS://DNS.Example.Test:0443/Proxy/"},
 		{"http://dns.example.test", "http://DNS.Example.Test:80/"},
+		{"http://127.0.0.1:8081", "http://１２７。０。０。１:08081"},
 		{"http://[2001:db8::1]", "http://[2001:0DB8:0:0:0:0:0:1]:80/"},
 		{"http://[fe80::1%25Local]:8081", "http://[FE80:0000::1%25Local]:08081/"},
 	} {

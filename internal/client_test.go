@@ -62,6 +62,7 @@ func TestNormalizeBaseURL(t *testing.T) {
 		ok   bool
 	}{
 		{name: "https", url: "HTTPS://dns.example.test/edge/", want: "https://dns.example.test/edge", ok: true},
+		{name: "invalid joiner", url: "http://a\u200d.example"},
 		{name: "http", url: "http://127.0.0.1:8081", want: "http://127.0.0.1:8081", ok: true},
 		{name: "userinfo", url: "https://user:credential@dns.example.test", ok: false}, // #nosec G101 -- intentionally tests rejecting URL userinfo
 		{name: "query", url: "https://dns.example.test/?redirect=https://other.example.test", ok: false},

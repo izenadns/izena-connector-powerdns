@@ -26,6 +26,15 @@ func TestDispatchPowerDNSOperation(t *testing.T) {
 	if err != nil || !ok || manifest.Description.ID != providerID {
 		t.Fatalf("Describe result = %+v, %v", result, err)
 	}
+	if !slices.ContainsFunc(manifest.Description.ConnectionFields, func(field connector.ConnectionField) bool {
+		return field.Key == "api_key" && field.Required && field.Secret && field.Editable && field.Default == ""
+	}) {
+		t.Fatal("Describe did not declare the editable API key as a required secret")
+	}
+	if manifest.HTTP.URLSetting != "base_url" || manifest.HTTP.CASetting != "ca_bundle_pem" ||
+		!slices.Equal(manifest.HTTP.Credentials, []abi.HTTPHeaderCredential{{Header: "X-API-Key", SecretField: "api_key"}}) {
+		t.Fatal("Describe lost the PowerDNS HTTP binding")
+	}
 	result, err = Dispatch(t.Context(), abi.Request{Operation: abi.PrepareSettings, Settings: settings}, nil)
 	prepared, ok := result.(connector.PreparedSettings)
 	if err != nil || !ok || prepared.TargetKey != "https://dns.example.test\nfixture" {
