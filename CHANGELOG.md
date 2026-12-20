@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/izenadns/izena-connector-powerdns/compare/v0.2.0...v0.2.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* verify powerdns backend support before rrset writes ([a1fef2f](https://github.com/izenadns/izena-connector-powerdns/commit/a1fef2f4a0a5fece713e914da89a4b3fcf40359f))
+
 ## [0.2.0](https://github.com/izenadns/izena-connector-powerdns/compare/v0.1.0...v0.2.0) (2026-12-20)
 
 
