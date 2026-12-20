@@ -19,6 +19,8 @@ func allowedRequest(call abi.Request, request abi.HTTPRequest) bool {
 		return method == http.MethodGet && (len(parts) == 0 || config)
 	case abi.GetZone:
 		return method == http.MethodGet && (zoneResource || len(parts) == 0 || config || zone && len(parts) == 3 && parts[2] == "cryptokeys")
+	case abi.ListInventoryPage:
+		return method == http.MethodGet && (len(parts) == 0 || collection)
 	case abi.ListZonesPage:
 		return method == http.MethodGet && collection
 	case abi.CheckZoneExists:
@@ -27,7 +29,7 @@ func allowedRequest(call abi.Request, request abi.HTTPRequest) bool {
 		return method == http.MethodGet && (zoneResource || config)
 	case abi.GetRRset, abi.GetZoneSettings:
 		return method == http.MethodGet && zoneResource
-	case abi.GetDNSSEC:
+	case abi.GetDNSSEC, abi.GetZoneInventory:
 		return method == http.MethodGet && (zoneResource || (zone && len(parts) == 3 && parts[2] == "cryptokeys"))
 	case abi.SetDNSSEC:
 		return zoneResource && (method == http.MethodGet || method == http.MethodPut)

@@ -54,6 +54,10 @@ func (c *Client) ListZonesPage(ctx context.Context, input connector.PageInput) (
 }
 
 func (c *Client) GetZone(ctx context.Context, id string) (connector.Zone, error) {
+	return c.getZone(ctx, id, true)
+}
+
+func (c *Client) getZone(ctx context.Context, id string, withCapabilities bool) (connector.Zone, error) {
 	if err := validateZoneID(id); err != nil {
 		return connector.Zone{}, err
 	}
@@ -69,12 +73,14 @@ func (c *Client) GetZone(ctx context.Context, id string) (connector.Zone, error)
 	if err != nil {
 		return connector.Zone{}, err
 	}
-	zone.Capabilities = zoneCapabilities(zone.Kind, wire.zoneMetadataWire, c.zoneBackendFeatures(ctx))
-	if !managedZoneKind(zone.Kind) {
-		// A consumer can exist before it has transferred a zone apex.
-		zone.Capabilities.ViewSOA = slices.ContainsFunc(zone.RRsets, func(rrset connector.RRset) bool {
-			return rrset.Type == "SOA" && strings.EqualFold(rrset.Name, zone.Name)
-		})
+	if withCapabilities {
+		zone.Capabilities = zoneCapabilities(zone.Kind, wire.zoneMetadataWire, c.zoneBackendFeatures(ctx))
+		if !managedZoneKind(zone.Kind) {
+			// A consumer can exist before it has transferred a zone apex.
+			zone.Capabilities.ViewSOA = slices.ContainsFunc(zone.RRsets, func(rrset connector.RRset) bool {
+				return rrset.Type == "SOA" && strings.EqualFold(rrset.Name, zone.Name)
+			})
+		}
 	}
 	if zone.DNSSEC != nil {
 		status := connector.DNSSEC{Enabled: *zone.DNSSEC}

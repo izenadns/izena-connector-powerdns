@@ -15,6 +15,8 @@ func TestHTTPPolicyBindsRequestsToOperationAndZone(t *testing.T) {
 		parts     []string
 		want      bool
 	}{
+		{"census configuration", abi.GetZoneInventory, http.MethodGet, []string{"config"}, false},
+		{"foreign zone keys", abi.GetZoneInventory, http.MethodGet, []string{"zones", "other.", "cryptokeys"}, false},
 		{"probe", abi.Probe, http.MethodGet, nil, true},
 		{"zone read", abi.GetZone, http.MethodGet, []string{"zones", "target."}, true},
 		{"other zone", abi.GetZone, http.MethodGet, []string{"zones", "other."}, false},

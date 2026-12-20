@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/izenadns/izena-connector-interface/abi"
@@ -165,5 +166,53 @@ func TestGetZoneMetadataReturnsCanceledCapabilityRead(t *testing.T) {
 	}}
 	if _, err := client.GetZoneMetadata(ctx, "example.test."); !errors.Is(err, context.Canceled) {
 		t.Fatalf("GetZoneMetadata() = %v, want context cancellation", err)
+	}
+}
+
+func TestInventoryChecksServerAndReadsKeysWithoutConfiguration(t *testing.T) {
+	var provider Provider
+	if !provider.Manifest().Inventory {
+		t.Fatal("missing inventory operations")
+	}
+	settings := map[string]string{baseURLKey: "https://dns.example.test/", serverIDKey: "fixture"}
+	const zone = "example.test."
+	const metadata = `"id":"example.test.","name":"example.test.","kind":"Native","dnssec":true`
+	var calls []string
+	server := `{"daemon_type":"authoritative","version":"5.0.0"}`
+	exchange := func(_ context.Context, req abi.HTTPRequest) (Response, error) {
+		path := strings.Join(req.Parts[4:], "/")
+		calls = append(calls, path)
+		var body string
+		switch path {
+		case "":
+			body = server
+		case "zones":
+			body = `[{` + metadata + `}]`
+		case "zones/" + zone:
+			body = `{` + metadata + `,"rrsets":[{"name":"example.test.","type":"A","ttl":300,"comments":[],"records":[{"content":"192.0.2.1","disabled":true}]}]}`
+		case "zones/" + zone + "/cryptokeys":
+			body = `[{"id":1,"keytype":"zsk","active":true,"published":true,"dnskey":"256 3 13 AQIDBA=="}]`
+		default:
+			t.Fatalf("unexpected request %q", path)
+		}
+		return Response{StatusCode: 200, Body: []byte(body)}, nil
+	}
+	request := abi.Request{Operation: abi.ListInventoryPage, Settings: settings, Input: []byte(`{"Limit":50}`)}
+	result, err := Dispatch(t.Context(), request, exchange)
+	page, ok := result.(connector.InventoryPage)
+	if err != nil || !ok || page.RecordModel != connector.RecordModelRRsets || len(page.Items) != 1 || page.Items[0].ID != zone || !slices.Equal(calls, []string{"", "zones"}) {
+		t.Fatalf("catalog = %+v, %v, calls %v", result, err, calls)
+	}
+	result, err = Dispatch(t.Context(), abi.Request{Operation: abi.GetZoneInventory, ZoneID: zone, Settings: settings}, exchange)
+	observed, ok := result.(abi.ZoneInventory)
+	if err != nil || !ok || len(calls) != 4 || len(observed.Zone.PublishedRRsets) != 1 || observed.Zone.PublishedRRsets[0].Type != "DNSKEY" ||
+		len(observed.Zone.RRsets) != 1 || len(observed.Zone.RRsets[0].Records) != 1 ||
+		observed.Zone.RRsets[0].Records[0].Disabled == nil || !*observed.Zone.RRsets[0].Records[0].Disabled {
+		t.Fatalf("zone = %+v, %v, calls %v", result, err, calls)
+	}
+	server = `{"daemon_type":"authoritative","version":"4.0"}`
+	calls = nil
+	if _, err = Dispatch(t.Context(), request, exchange); !errors.Is(err, connector.ErrUnsupported) || len(calls) != 1 {
+		t.Fatalf("unsupported server: %v, calls %v", err, calls)
 	}
 }
