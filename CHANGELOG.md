@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.2.0](https://github.com/izenadns/izena-connector-powerdns/compare/v0.1.0...v0.2.0) (2026-12-20)
+
+
+### Features
+
+* add census reads for powerdns zones ([8c33057](https://github.com/izenadns/izena-connector-powerdns/commit/8c33057c7e4874945a9e9b6c0732458e060686f6))
+
+
+### Tests
+
+* cover powerdns zone changes and transfers ([377229e](https://github.com/izenadns/izena-connector-powerdns/commit/377229ef9e7423a75746137e648f6d7e0c5be22f))
+
+
+### Build
+
+* update go to 1.27.5 and x/net to v0.64.0 ([f79bb0b](https://github.com/izenadns/izena-connector-powerdns/commit/f79bb0bd4ce8b813ac143214e76bd6db9717175e))
+
+
+### CI
+
+* run both powerdns versions through the shared fixture target ([37392c0](https://github.com/izenadns/izena-connector-powerdns/commit/37392c00d3ec5600aa0d0723c678c1d2d811f42e))
+
 ## 0.1.0 (2026-12-04)
 
 
