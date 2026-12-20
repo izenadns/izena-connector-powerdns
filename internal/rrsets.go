@@ -97,6 +97,23 @@ func (c *Client) GetRRset(ctx context.Context, zoneID, name, rrType string) (con
 	return connector.RRset{}, &connector.Error{Kind: connector.ErrNotFound, StatusCode: http.StatusNotFound, Code: "rrset_not_found"}
 }
 
+func (c *Client) requireRRsetWrite(ctx context.Context, zoneID string) error {
+	if _, err := c.requireOrdinaryZone(ctx, zoneID); err != nil {
+		return err
+	}
+	features, err := c.readBackendFeatures(ctx)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return connector.ErrUnavailable
+	}
+	if !features.write {
+		return connector.ErrUnsupported
+	}
+	return nil
+}
+
 func (c *Client) ReplaceRRset(ctx context.Context, zoneID string, input connector.RRsetReplaceInput) error {
 	if input.AutomaticTTL || len(input.Options) != 0 {
 		return connector.ErrUnsupported
@@ -108,7 +125,7 @@ func (c *Client) ReplaceRRset(ctx context.Context, zoneID string, input connecto
 	if err != nil {
 		return err
 	}
-	if _, err := c.requireOrdinaryZone(ctx, zoneID); err != nil {
+	if err := c.requireRRsetWrite(ctx, zoneID); err != nil {
 		return err
 	}
 	body, _ := abi.Marshal(zoneRRsetPatchWire{RRsets: []rrsetPatchWire{{
@@ -126,7 +143,7 @@ func (c *Client) DeleteRRset(ctx context.Context, zoneID, name, rrType string) e
 	if strings.TrimSpace(name) == "" || strings.TrimSpace(rrType) == "" {
 		return &connector.Error{Kind: connector.ErrValidation, Code: "invalid_rrset_identity"}
 	}
-	if _, err := c.requireOrdinaryZone(ctx, zoneID); err != nil {
+	if err := c.requireRRsetWrite(ctx, zoneID); err != nil {
 		return err
 	}
 	body, _ := abi.Marshal(zoneRRsetDeleteWire{RRsets: []rrsetDeleteWire{{

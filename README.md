@@ -2,6 +2,8 @@
 
 A WASI connector for PowerDNS Authoritative 5.x. It manages zones, RRsets,
 DNSSEC, and SOA serial policies through Izena. Catalog zones are read-only.
+Before replacing or deleting an RRset, the connector checks the zone kind
+and confirms write support across the configured backends.
 
 ## Development
 

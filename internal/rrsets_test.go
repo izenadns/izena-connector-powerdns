@@ -66,6 +66,10 @@ func TestReplaceRRsetSendsOneCompleteReplacePatch(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				if request.Method == http.MethodGet && request.URL.Path == "/api/v1/servers/localhost/config" {
+					_, _ = writer.Write([]byte(`[{"name":"launch","value":"gsqlite3"}]`))
+					return
+				}
 				if request.Method == http.MethodGet && request.URL.Query().Get("rrsets") == "false" {
 					_, _ = writer.Write([]byte(`{"id":"example.org.","name":"example.org.","kind":"Native"}`))
 					return
@@ -113,6 +117,10 @@ func TestReplaceRRsetSendsOneCompleteReplacePatch(t *testing.T) {
 
 func TestDeleteRRsetPatchContractOmitsReplaceFields(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method == http.MethodGet && request.URL.Path == "/api/v1/servers/localhost/config" {
+			_, _ = writer.Write([]byte(`[{"name":"launch","value":"gsqlite3"}]`))
+			return
+		}
 		if request.Method == http.MethodGet && request.URL.Query().Get("rrsets") == "false" {
 			_, _ = writer.Write([]byte(`{"id":"example.org.","name":"example.org.","kind":"Native"}`))
 			return

@@ -107,9 +107,12 @@ func TestDispatchSeparatesReadOnlyFromUnavailableMutationCapabilities(t *testing
 		{"read-only", http.StatusOK, `[{"name":"launch","value":"bind"}]`, connector.ErrUnsupported},
 		{"unavailable", http.StatusServiceUnavailable, `{}`, connector.ErrUnavailable},
 		{"malformed", http.StatusOK, `{}`, connector.ErrUnavailable},
+		{"missing launch", http.StatusOK, `[]`, connector.ErrUnavailable},
+		{"empty launch", http.StatusOK, `[{"name":"launch","value":" , "}]`, connector.ErrUnavailable},
+		{"conflicting launch", http.StatusOK, `[{"name":"launch","value":"bind"},{"name":"launch","value":"gsqlite3"}]`, connector.ErrUnavailable},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
-			for _, operation := range []abi.Operation{abi.GetZoneMetadata, abi.DeleteZone, abi.RectifyZone, abi.NotifyZone} {
+			for _, operation := range []abi.Operation{abi.GetZoneMetadata, abi.DeleteZone, abi.ReplaceRRset, abi.DeleteRRset, abi.RectifyZone, abi.NotifyZone} {
 				t.Run(string(operation), func(t *testing.T) {
 					writes := 0
 					exchange := func(_ context.Context, req abi.HTTPRequest) (Response, error) {
@@ -129,6 +132,7 @@ func TestDispatchSeparatesReadOnlyFromUnavailableMutationCapabilities(t *testing
 					}
 					value, err := Dispatch(t.Context(), abi.Request{
 						Operation: operation, ZoneID: "example.test.",
+						Name: "example.test.", Type: "A", Input: []byte(`{"Name":"example.test.","Type":"A","TTL":300,"Records":[{"Content":"192.0.2.1"}]}`),
 						Settings: map[string]string{baseURLKey: "https://dns.example.test/", serverIDKey: "fixture"},
 					}, exchange)
 					switch operation {

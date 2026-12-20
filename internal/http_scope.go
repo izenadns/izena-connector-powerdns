@@ -42,7 +42,7 @@ func allowedRequest(call abi.Request, request abi.HTTPRequest) bool {
 	case abi.DeleteZone:
 		return method == http.MethodGet && (zoneResource || config) || method == http.MethodDelete && zoneResource
 	case abi.ReplaceRRset, abi.DeleteRRset:
-		return zoneResource && (method == http.MethodGet || method == http.MethodPatch)
+		return method == http.MethodGet && (zoneResource || config) || method == http.MethodPatch && zoneResource
 	case abi.RectifyZone:
 		return method == http.MethodGet && (zoneResource || config) || method == http.MethodPut && zone && len(parts) == 3 && parts[2] == "rectify"
 	case abi.NotifyZone:

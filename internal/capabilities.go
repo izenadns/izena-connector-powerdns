@@ -66,16 +66,19 @@ func (c *Client) readBackendFeatures(ctx context.Context) (backendFeatures, erro
 	}
 	values := make(map[string]string, len(settings))
 	for _, setting := range settings {
+		if _, seen := values[setting.Name]; setting.Name == "launch" && seen {
+			return backendFeatures{}, malformedZone(response.StatusCode, "malformed_server_config")
+		}
 		values[setting.Name] = setting.Value
 	}
-	return launchFeatures(values["launch"], values), nil
+	backends := strings.FieldsFunc(values["launch"], func(char rune) bool { return char == ',' || unicode.IsSpace(char) })
+	if len(backends) == 0 {
+		return backendFeatures{}, malformedZone(response.StatusCode, "malformed_server_config")
+	}
+	return launchFeatures(backends, values), nil
 }
 
-func launchFeatures(launch string, config map[string]string) backendFeatures {
-	backends := strings.FieldsFunc(launch, func(char rune) bool { return char == ',' || unicode.IsSpace(char) })
-	if len(backends) == 0 {
-		return backendFeatures{}
-	}
+func launchFeatures(backends []string, config map[string]string) backendFeatures {
 	features := backendFeatures{write: true, metadataWrite: true, comments: true, signing: connector.SigningSupported}
 	for _, instance := range backends {
 		backend, _, _ := strings.Cut(instance, ":")
