@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/izenadns/izena-connector-interface/abi"
 	"github.com/izenadns/izena-connector-interface/connector"
 )
 
@@ -48,28 +49,37 @@ func TestCreateZoneMapsPublicKindAndReturnsCurrentZone(t *testing.T) {
 	}
 }
 
-func TestCreateSecondaryZoneMapsNameserversToMasters(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		var body map[string]interface{}
-		if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
-			t.Fatalf("decode request: %v", err)
-		}
-		masters, ok := body["masters"].([]interface{})
-		if !ok || len(masters) != 1 || masters[0] != "192.0.2.53" {
-			t.Fatalf("request body = %#v", body)
-		}
-		if _, present := body["nameservers"]; present {
-			t.Fatalf("secondary request unexpectedly included nameservers: %#v", body)
-		}
-		_, _ = writer.Write([]byte(`{"id":"example.org.","name":"example.org.","kind":"Slave","rrsets":[]}`))
-	}))
-	defer server.Close()
-	client, err := NewClient(Config{BaseURL: server.URL})
-	if err != nil {
-		t.Fatalf("NewClient() error = %v", err)
-	}
-	if _, err := client.CreateZone(context.Background(), connector.ZoneCreateInput{Name: "example.org.", Kind: "secondary", Settings: map[string][]string{"transfer_primaries": {"192.0.2.53"}}}); err != nil {
-		t.Fatalf("CreateZone() error = %v", err)
+func TestCreateSecondaryVerifiesReturnedSources(t *testing.T) {
+	for _, tc := range []struct {
+		name, result string
+		want         error
+	}{
+		{"normalized", `"kind":"Slave","masters":["[2001:db8::1]:5353","192.0.2.53:53"]`, nil},
+		{"missing", `"kind":"Slave"`, connector.ErrMalformed},
+		{"partial", `"kind":"Slave","masters":["192.0.2.53"]`, connector.ErrMalformed},
+		{"different", `"kind":"Slave","masters":["192.0.2.53","[2001:db8::1]:53"]`, connector.ErrMalformed},
+		{"wrong role", `"kind":"Master"`, connector.ErrMalformed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			client := Client{exchange: func(_ context.Context, req abi.HTTPRequest) (Response, error) {
+				calls++
+				var body zoneCreateWire
+				if req.Method != http.MethodPost || json.Unmarshal(req.Body, &body) != nil ||
+					body.Kind != "Slave" || len(body.Masters) != 2 || body.Masters[0] != "192.0.2.53" ||
+					body.Masters[1] != "[2001:db8::1]:5353" || body.Nameservers != nil {
+					t.Fatal("expected a single secondary creation with both masters")
+				}
+				return Response{StatusCode: http.StatusCreated, Body: []byte(`{"id":"opaque","name":"example.org.","rrsets":[],` + tc.result + `}`)}, nil
+			}}
+			_, err := client.CreateZone(t.Context(), connector.ZoneCreateInput{
+				Name: "example.org.", Kind: "secondary",
+				Settings: map[string][]string{"transfer_primaries": {"192.0.2.53", "[2001:db8::1]:5353"}},
+			})
+			if !errors.Is(err, tc.want) || calls != 1 {
+				t.Fatalf("CreateZone() error = %v, calls = %d", err, calls)
+			}
+		})
 	}
 }
 

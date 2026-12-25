@@ -123,6 +123,8 @@ func Dispatch(ctx context.Context, req abi.Request, exchange func(context.Contex
 		}
 		return nil, client.SetDNSSEC(ctx, req.ZoneID, enabled)
 
+	case abi.InvalidateZoneCache:
+		return nil, client.InvalidateZoneCache(ctx, req.Name)
 	case abi.RectifyZone:
 		return nil, client.RectifyZone(ctx, req.ZoneID)
 	case abi.NotifyZone:

@@ -43,6 +43,10 @@ func allowedRequest(call abi.Request, request abi.HTTPRequest) bool {
 		return method == http.MethodGet && (zoneResource || config) || method == http.MethodDelete && zoneResource
 	case abi.ReplaceRRset, abi.DeleteRRset:
 		return method == http.MethodGet && (zoneResource || config) || method == http.MethodPatch && zoneResource
+	case abi.InvalidateZoneCache:
+		return method == http.MethodPut && len(parts) == 2 && parts[0] == "cache" && parts[1] == "flush" &&
+			request.Action && len(request.Body) == 0 && len(request.Query) == 1 && len(request.Query["domain"]) == 1 &&
+			validCacheApex(call.Name) && request.Query.Get("domain") == call.Name
 	case abi.RectifyZone:
 		return method == http.MethodGet && (zoneResource || config) || method == http.MethodPut && zone && len(parts) == 3 && parts[2] == "rectify"
 	case abi.NotifyZone:

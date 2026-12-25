@@ -72,11 +72,16 @@ func TestDiscoveryReportsConnectionCatalogAndZoneApplicability(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			zone, err := client.GetZone(t.Context(), test.name+".example.")
 			caps := zone.Capabilities
+			write := test.kind != "Slave"
 			if err != nil || caps == nil || caps.DNSSEC.Inspect != test.inspect ||
-				caps.DNSSEC.KeyMetadata != test.inspect || !caps.WriteRRsets || !caps.EditSOA || !caps.DeleteZone ||
-				!caps.RecordComments || len(caps.RecordOptions) != 1 || !slices.Contains(caps.ManagedRecordTypes, "DNSKEY") ||
-				!slices.Equal(caps.RecordTypes, server.RecordTypes) || !slices.Equal(caps.Actions, test.actions) {
+				caps.DNSSEC.KeyMetadata != test.inspect || caps.WriteRRsets != write || caps.EditSOA != write || !caps.DeleteZone ||
+				caps.RecordComments != write || !caps.ViewSOA || !slices.Contains(caps.ManagedRecordTypes, "DNSKEY") ||
+				!slices.Equal(caps.Actions, test.actions) {
 				t.Fatalf("GetZone() capabilities = %+v, %v", caps, err)
+			}
+			if write && (len(caps.RecordOptions) != 1 || !slices.Equal(caps.RecordTypes, server.RecordTypes)) ||
+				!write && (len(caps.RecordOptions) != 0 || len(caps.RecordTypes) != 0 || caps.CustomRecordTypes || caps.TTL != nil) {
+				t.Fatalf("unexpected record settings for %s: %+v", test.kind, caps)
 			}
 			metadata, err := client.GetZoneMetadata(t.Context(), test.name+".example.")
 			if err != nil || !slices.Equal(metadata.Actions, caps.Actions) {

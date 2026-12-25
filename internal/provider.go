@@ -30,8 +30,10 @@ func NewProvider(newClient func(Config) (*Client, error)) *Provider {
 
 func (*Provider) Describe() connector.Description {
 	return connector.Description{
-		ID:   providerID,
-		Name: providerName,
+		ID:            providerID,
+		Name:          providerName,
+		SharedStorage: true,
+		Transfers:     true,
 		ConnectionFields: []connector.ConnectionField{
 			{Key: baseURLKey, Label: "API base URL", URL: true, MaxLength: maxBaseURLLength,
 				Placeholder: "https://host:8081", Help: "PowerDNS API origin. Omit /api/v1.", Required: true},
@@ -49,6 +51,7 @@ func (p *Provider) Manifest() abi.Manifest {
 	return abi.Manifest{
 		Description: p.Describe(),
 		Inventory:   true,
+		ZoneCache:   true,
 		HTTP: abi.HTTPBinding{
 			URLSetting: baseURLKey, CASetting: caBundleKey,
 			Credentials: []abi.HTTPHeaderCredential{{Header: "X-API-Key", SecretField: credentialKey}},

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -35,6 +36,10 @@ func (c *Client) CreateZone(ctx context.Context, input connector.ZoneCreateInput
 	if err != nil {
 		return connector.Zone{}, err
 	}
+	sources := sourceAddresses(settings.Masters)
+	if input.Kind == connector.RoleSecondary && len(sources) == 0 {
+		return connector.Zone{}, &connector.Error{Kind: connector.ErrValidation, Code: "invalid_transfer_primaries"}
+	}
 	settings.Name, settings.Kind = input.Name, kind
 	body, _ := json.Marshal(settings)
 	response, err := c.Do(ctx, http.MethodPost, []string{"zones"}, body)
@@ -45,7 +50,15 @@ func (c *Client) CreateZone(ctx context.Context, input connector.ZoneCreateInput
 	if err := json.Unmarshal(response.Body, &wire); err != nil {
 		return connector.Zone{}, malformedZone(response.StatusCode, "malformed_created_zone")
 	}
-	return decodeZone(wire, response.StatusCode, "", true)
+	zone, err := decodeZone(wire, response.StatusCode, "", true)
+	if err != nil {
+		return connector.Zone{}, err
+	}
+	if !strings.EqualFold(zone.Name, input.Name) || zone.Kind != input.Kind ||
+		input.Kind == connector.RoleSecondary && (zone.Transfer == nil || !slices.Equal(zone.Transfer.Sources, sources)) {
+		return connector.Zone{}, malformedZone(response.StatusCode, "unexpected_created_zone")
+	}
+	return zone, nil
 }
 
 func (c *Client) UpdateZone(ctx context.Context, id string, input connector.ZoneUpdateInput) (connector.ZoneUpdateResult, error) {

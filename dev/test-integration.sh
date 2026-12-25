@@ -18,6 +18,7 @@ esac
 
 echo "Testing PowerDNS $PDNS_VERSION"
 export IZENA_PDNS_IMAGE="$image"
+export IZENA_PDNS_DB_PASSWORD="$(openssl rand -hex 24)"
 export IZENA_PDNS_API_KEY="$(openssl rand -hex 24)"
 export IZENA_PDNS_PRIMARY_IP="${IZENA_PDNS_PRIMARY_IP:-10.253.57.10}"
 compose=(docker compose -f dev/docker-compose.yaml -p "izena-pdns-test-$(openssl rand -hex 8)")
@@ -27,7 +28,15 @@ cleanup() {
 }
 trap cleanup EXIT
 
+"${compose[@]}" up -d --wait store
+# The pinned server image supplies its own matching schema.
+docker run --rm --network none --platform linux/amd64 --entrypoint cat "$image" /usr/local/share/doc/pdns/schema.pgsql.sql |
+  "${compose[@]}" exec -T store psql -v ON_ERROR_STOP=1 -q -U pdns -d pdns
 "${compose[@]}" up -d --wait
+export IZENA_PDNS_MEMBER_A_URL="http://$("${compose[@]}" port member-a 8081)"
+export IZENA_PDNS_MEMBER_B_URL="http://$("${compose[@]}" port member-b 8081)"
+export IZENA_PDNS_MEMBER_A_DNS="$("${compose[@]}" port --protocol udp member-a 5353)"
+export IZENA_PDNS_MEMBER_B_DNS="$("${compose[@]}" port --protocol udp member-b 5353)"
 export IZENA_PDNS_BIND_URL="http://$("${compose[@]}" port bind 8081)"
 export IZENA_PDNS_URL="http://$("${compose[@]}" port pdns 8081)"
 export IZENA_PDNS_PRIMARY_URL="http://$("${compose[@]}" port primary 8081)"

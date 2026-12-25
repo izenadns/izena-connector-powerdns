@@ -3,7 +3,7 @@ module github.com/izenadns/izena-connector-powerdns
 go 1.27.5
 
 require (
-	github.com/izenadns/izena-connector-interface v0.2.0
+	github.com/izenadns/izena-connector-interface v0.3.0
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/trace v1.47.0
 	golang.org/x/net v0.64.0

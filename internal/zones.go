@@ -20,6 +20,8 @@ type zoneWire struct {
 type zoneMetadataWire struct {
 	ID                string    `json:"id"`
 	Name              string    `json:"name"`
+	View              string    `json:"view"`
+	Variant           string    `json:"variant"`
 	Kind              string    `json:"kind"`
 	Serial            *int64    `json:"serial"`
 	TransferPrimaries *[]string `json:"masters"`
@@ -168,7 +170,9 @@ func decodeZoneMetadata(wire zoneMetadataWire, status int, expectedID string) (c
 	if wire.Presigned {
 		dnssec = new(true)
 	}
-	return connector.ZoneMetadata{ID: wire.ID, Name: wire.Name, Kind: kind, Serial: wire.Serial, DNSSEC: dnssec}, nil
+	metadata := connector.ZoneMetadata{ID: wire.ID, Name: wire.Name, Kind: kind, Serial: wire.Serial, DNSSEC: dnssec}
+	metadata.Transfer, metadata.CacheApex = zoneScope(kind, wire)
+	return metadata, nil
 }
 
 var _ connector.ZoneReader = (*Client)(nil)
@@ -192,7 +196,10 @@ func decodeZone(wire zoneWire, status int, expectedID string, requireRRsets bool
 			rrsets = append(rrsets, mapped)
 		}
 	}
-	return connector.Zone{ID: metadata.ID, Name: metadata.Name, Kind: metadata.Kind, Serial: metadata.Serial, RRsets: rrsets, DNSSEC: metadata.DNSSEC}, nil
+	return connector.Zone{
+		ID: metadata.ID, Name: metadata.Name, Kind: metadata.Kind, Serial: metadata.Serial,
+		RRsets: rrsets, DNSSEC: metadata.DNSSEC, Transfer: metadata.Transfer, CacheApex: metadata.CacheApex,
+	}, nil
 }
 
 func normalizeZoneKind(value string) string {

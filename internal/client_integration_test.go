@@ -204,6 +204,41 @@ func TestPowerDNSFixtureNotifyAndAXFR(t *testing.T) {
 		t.Fatalf("secondary CreateZone() error = %v", err)
 	}
 	t.Cleanup(func() { _ = secondary.DeleteZone(context.WithoutCancel(t.Context()), zoneID) })
+	for _, endpoint := range []struct {
+		client  *Client
+		role    string
+		sources []string
+	}{
+		{primary, connector.RolePrimary, nil},
+		{secondary, connector.RoleSecondary, []string{primaryIP + ":5353"}},
+	} {
+		page, err := endpoint.client.ListZonesPage(t.Context(), connector.PageInput{Limit: 100})
+		if err != nil {
+			t.Fatal(err)
+		}
+		idx := slices.IndexFunc(page.Items, func(item connector.ZoneMetadata) bool { return item.ID == zoneID })
+		if idx < 0 {
+			t.Fatal("missing transfer zone in catalog")
+		}
+		listed := page.Items[idx].Transfer
+		current, err := endpoint.client.GetZone(t.Context(), zoneID)
+		if err != nil || listed == nil || listed.Role != endpoint.role || !slices.Equal(listed.Sources, endpoint.sources) ||
+			current.Transfer == nil || current.Transfer.Role != listed.Role || !slices.Equal(current.Transfer.Sources, listed.Sources) {
+			t.Fatalf("transfer facts: listed=%+v current=%+v error=%v", listed, current.Transfer, err)
+		}
+		if endpoint.role == connector.RoleSecondary && (current.Capabilities.WriteRRsets || current.Capabilities.EditSOA) {
+			t.Fatal("secondary advertised edits")
+		}
+	}
+	if err := secondary.ReplaceRRset(t.Context(), zoneID, connector.RRsetReplaceInput{Name: zoneID, Type: "SOA"}); !errors.Is(err, connector.ErrUnsupported) {
+		t.Fatalf("secondary replacement = %v", err)
+	}
+	if err := secondary.DeleteRRset(t.Context(), zoneID, zoneID, "NS"); !errors.Is(err, connector.ErrUnsupported) {
+		t.Fatalf("secondary deletion = %v", err)
+	}
+	if err := primary.InvalidateZoneCache(t.Context(), zoneID); err != nil {
+		t.Fatalf("primary cache invalidation = %v", err)
+	}
 	updated, err := secondary.UpdateZone(t.Context(), zoneID, connector.ZoneUpdateInput{Kind: "secondary"})
 	if err != nil || updated.Attempted {
 		t.Fatalf("reapplying secondary kind attempted a write or failed: %+v, %v", updated, err)

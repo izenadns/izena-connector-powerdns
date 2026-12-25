@@ -14,7 +14,48 @@ x-pdns: &pdns
     timeout: 5s
     retries: 15
 
+x-shared: &shared
+  <<: *pdns
+  ports: ["127.0.0.1::8081", "127.0.0.1::5353/udp"]
+  depends_on:
+    store:
+      condition: service_healthy
+  command:
+    - --api=yes
+    - --api-key=${IZENA_PDNS_API_KEY:?set IZENA_PDNS_API_KEY}
+    - --webserver=yes
+    - --webserver-address=0.0.0.0
+    - --webserver-allow-from=127.0.0.1,${IZENA_PDNS_SUBNET:-10.253.57.0/24}
+    - --webserver-port=8081
+    - --local-port=5353
+    - --no-config
+    - --launch=gpgsql
+    - --gpgsql-host=store
+    - --gpgsql-user=pdns
+    - --gpgsql-dbname=pdns
+    - --gpgsql-password=${IZENA_PDNS_DB_PASSWORD:?set IZENA_PDNS_DB_PASSWORD}
+    - --zone-cache-refresh-interval=0
+    - --cache-ttl=60
+    - --query-cache-ttl=60
+    - --negquery-cache-ttl=60
+
 services:
+  store:
+    image: postgres:16-alpine@sha256:aa6cb33cf4c19c765cefcf48d96176258800870a9a1e930ad126200f9d825139
+    environment:
+      POSTGRES_DB: pdns
+      POSTGRES_USER: pdns
+      POSTGRES_PASSWORD: ${IZENA_PDNS_DB_PASSWORD:?set IZENA_PDNS_DB_PASSWORD}
+    healthcheck:
+      # The image's initialization server listens on the Unix socket only.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "pdns", "-d", "pdns"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+  member-a:
+    <<: *shared
+  member-b:
+    <<: *shared
   pdns:
     <<: *pdns
     ports: ["127.0.0.1::8081"]

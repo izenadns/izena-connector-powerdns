@@ -132,11 +132,15 @@ func (c *Client) zoneBackendFeatures(ctx context.Context) backendFeatures {
 	return features
 }
 
+func managedRecordTypes() []string {
+	return []string{"CDNSKEY", "CDS", "DS", "DLV", "DNSKEY", "KEY", "NSEC", "NSEC3", "NSEC3PARAM", "NXT", "RRSIG", "SIG", "TA"}
+}
+
 func zoneCapabilities(kind string, wire zoneMetadataWire, features backendFeatures) *connector.ZoneCapabilities {
 	capabilities := &connector.ZoneCapabilities{
 		RecordModel:        connector.RecordModelRRsets,
 		ViewSOA:            true,
-		ManagedRecordTypes: []string{"CDNSKEY", "CDS", "DS", "DLV", "DNSKEY", "KEY", "NSEC", "NSEC3", "NSEC3PARAM", "NXT", "RRSIG", "SIG", "TA"},
+		ManagedRecordTypes: managedRecordTypes(),
 		DNSSEC:             connector.DNSSECCapabilities{Signing: connector.SigningUnsupported},
 	}
 	if wire.DNSSEC != nil || wire.Presigned {
@@ -152,8 +156,12 @@ func zoneCapabilities(kind string, wire zoneMetadataWire, features backendFeatur
 
 	capabilities.DeleteZone = true
 	capabilities.UpdateZoneKinds = []string{"native", "primary"}
+	if wire.DNSSEC != nil && !wire.Presigned {
+		capabilities.DNSSEC.Signing = features.signing
+	}
 	if kind == "secondary" {
 		capabilities.UpdateZoneKinds = append(capabilities.UpdateZoneKinds, "secondary")
+		return capabilities
 	}
 	capabilities.RecordTypes = creatableRecordTypes()
 	capabilities.CustomRecordTypes = true
@@ -167,10 +175,6 @@ func zoneCapabilities(kind string, wire zoneMetadataWire, features backendFeatur
 			ExcludeTypes: []string{"SOA"}, Default: connector.SettingValue{Boolean: new(false)},
 		},
 	}}
-	if wire.DNSSEC != nil && !wire.Presigned {
-		capabilities.DNSSEC.Signing = features.signing
-	}
-
 	return capabilities
 }
 

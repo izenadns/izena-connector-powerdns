@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -92,21 +93,31 @@ func (c *Client) GetRRset(ctx context.Context, zoneID, name, rrType string) (con
 	// PowerDNS applies the type filter numerically and returns its canonical
 	// spelling, so TYPE1 can be returned as A.
 	if len(zone.RRsets) == 1 && strings.EqualFold(zone.RRsets[0].Name, name) {
+		if !slices.Contains(managedRecordTypes(), strings.ToUpper(zone.RRsets[0].Type)) {
+			zone.RRsets[0].ZoneName = zone.CacheApex
+		}
 		return zone.RRsets[0], nil
 	}
 	return connector.RRset{}, &connector.Error{Kind: connector.ErrNotFound, StatusCode: http.StatusNotFound, Code: "rrset_not_found"}
 }
 
 func (c *Client) requireRRsetWrite(ctx context.Context, zoneID string) error {
-	if _, err := c.requireOrdinaryZone(ctx, zoneID); err != nil {
+	current, err := c.requireOrdinaryZone(ctx, zoneID)
+	if err != nil {
 		return err
+	}
+	if current.Kind == "secondary" {
+		return connector.ErrUnsupported
 	}
 	features, err := c.readBackendFeatures(ctx)
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return connector.ErrUnavailable
+		if status := connector.ErrorStatusCode(err); status != 0 {
+			return &connector.Error{Kind: connector.ErrUnavailable, StatusCode: status, Code: "backend_config_unavailable"}
+		}
+		return err
 	}
 	if !features.write {
 		return connector.ErrUnsupported

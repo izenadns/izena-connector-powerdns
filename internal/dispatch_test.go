@@ -106,6 +106,8 @@ func TestDispatchSeparatesReadOnlyFromUnavailableMutationCapabilities(t *testing
 	}{
 		{"read-only", http.StatusOK, `[{"name":"launch","value":"bind"}]`, connector.ErrUnsupported},
 		{"unavailable", http.StatusServiceUnavailable, `{}`, connector.ErrUnavailable},
+		{"forbidden", http.StatusForbidden, `{}`, connector.ErrUnavailable},
+		{"transport", 0, "", connector.ErrUnavailable},
 		{"malformed", http.StatusOK, `{}`, connector.ErrUnavailable},
 		{"missing launch", http.StatusOK, `[]`, connector.ErrUnavailable},
 		{"empty launch", http.StatusOK, `[{"name":"launch","value":" , "}]`, connector.ErrUnavailable},
@@ -121,6 +123,9 @@ func TestDispatchSeparatesReadOnlyFromUnavailableMutationCapabilities(t *testing
 						case req.Method == http.MethodGet && slices.Equal(path, []string{"zones", "example.test."}) && req.Query.Get("rrsets") == "false":
 							return Response{StatusCode: http.StatusOK, Body: []byte(`{"id":"example.test.","name":"example.test.","kind":"Primary","dnssec":true}`)}, nil
 						case req.Method == http.MethodGet && slices.Equal(path, []string{"config"}):
+							if fixture.status == 0 {
+								return Response{}, &connector.Error{Kind: connector.ErrUnavailable, Code: "read_failed"}
+							}
 							return Response{StatusCode: fixture.status, Body: []byte(fixture.config)}, nil
 						case req.Method == http.MethodPut && slices.Equal(path, []string{"zones", "example.test.", "notify"}):
 							writes++
@@ -150,6 +155,16 @@ func TestDispatchSeparatesReadOnlyFromUnavailableMutationCapabilities(t *testing
 					default:
 						if !errors.Is(err, fixture.want) || writes != 0 {
 							t.Fatalf("%s = %v after %d writes, want %v", operation, err, writes, fixture.want)
+						}
+						if (operation == abi.ReplaceRRset || operation == abi.DeleteRRset) && errors.Is(err, connector.ErrUnavailable) {
+							wantCode := "backend_config_unavailable"
+							if fixture.status == 0 {
+								wantCode = "read_failed"
+							}
+							var failure *connector.Error
+							if !errors.As(err, &failure) || failure.StatusCode != fixture.status || failure.Code != wantCode {
+								t.Fatalf("%s = %v (status %d), want %s (status %d)", operation, err, connector.ErrorStatusCode(err), wantCode, fixture.status)
+							}
 						}
 					}
 				})
