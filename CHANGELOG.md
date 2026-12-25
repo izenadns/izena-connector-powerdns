@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/izenadns/izena-connector-powerdns/compare/v0.2.1...v0.3.0) (2026-12-25)
+
+
+### Features
+
+* support shared storage, transfer roles and zone cache invalidation ([0289cd3](https://github.com/izenadns/izena-connector-powerdns/commit/0289cd34852b2644a5cadb943104606d64629c18))
+
 ## [0.2.1](https://github.com/izenadns/izena-connector-powerdns/compare/v0.2.0...v0.2.1) (2026-12-20)
 
 
