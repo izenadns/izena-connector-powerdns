@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/izenadns/izena-connector-powerdns/compare/v0.3.0...v0.4.0) (2026-12-25)
+
+
+### Features
+
+* declare a request budget and reuse backend capabilities ([748e9f7](https://github.com/izenadns/izena-connector-powerdns/commit/748e9f713d2d7dfcb3d0357ce7883f6718618737))
+
 ## [0.3.0](https://github.com/izenadns/izena-connector-powerdns/compare/v0.2.1...v0.3.0) (2026-12-25)
 
 
