@@ -113,7 +113,7 @@ func (c *Client) PatchZoneSettings(ctx context.Context, zoneID string, patch con
 	if err != nil {
 		return err
 	}
-	if !features.metadataWrite {
+	if !features.MetadataWrite {
 		return connector.ErrUnsupported
 	}
 	for key := range settings {

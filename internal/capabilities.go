@@ -26,21 +26,22 @@ func (c *Client) Capabilities(ctx context.Context) (connector.ServerCapabilities
 		DNSSEC:      connector.DNSSECCapabilities{Inspect: true, KeyMetadata: true, Signing: connector.SigningUnsupported},
 		Actions:     []connector.ZoneAction{connector.ActionNotify, connector.ActionAXFR},
 	}
-	if features := c.backendFeatures(ctx); features.write {
+	if features := c.backendFeatures(ctx); features.Write {
 		capabilities.ZoneKinds = zoneKindOptions(features)
 		capabilities.RecordTypes = creatableRecordTypes()
 		capabilities.CustomRecordTypes = true
-		capabilities.DNSSEC.Signing = features.signing
+		capabilities.DNSSEC.Signing = features.Signing
 		capabilities.Actions = append([]connector.ZoneAction{connector.ActionRectify}, capabilities.Actions...)
 	}
 	return capabilities, nil
 }
 
 type backendFeatures struct {
-	write         bool
-	metadataWrite bool
-	comments      bool
-	signing       connector.SigningCapability
+	Write         bool
+	MetadataWrite bool
+	Comments      bool
+	Signing       connector.SigningCapability
+	reusable      bool
 }
 
 // PowerDNS reports the backend configuration for the server, not the
@@ -79,7 +80,7 @@ func (c *Client) readBackendFeatures(ctx context.Context) (backendFeatures, erro
 }
 
 func launchFeatures(backends []string, config map[string]string) backendFeatures {
-	features := backendFeatures{write: true, metadataWrite: true, comments: true, signing: connector.SigningSupported}
+	features := backendFeatures{Write: true, MetadataWrite: true, Comments: true, Signing: connector.SigningSupported}
 	for _, instance := range backends {
 		backend, _, _ := strings.Cut(instance, ":")
 		prefix := strings.ReplaceAll(instance, ":", "-")
@@ -89,25 +90,25 @@ func launchFeatures(backends []string, config map[string]string) backendFeatures
 			switch flag {
 			case "yes", "true", "on", "1":
 			case "no", "false", "off", "0":
-				features.signing = connector.SigningUnsupported
+				features.Signing = connector.SigningUnsupported
 			default:
-				if features.signing == connector.SigningSupported {
-					features.signing = connector.SigningUnknown
+				if features.Signing == connector.SigningSupported {
+					features.Signing = connector.SigningUnknown
 				}
 			}
 		case "lmdb":
 			// LMDB comments require a separate version check.
-			features.comments = false
+			features.Comments = false
 		case "bind":
-			features.write = false
-			features.comments = false
-			features.signing = connector.SigningUnsupported
+			features.Write = false
+			features.Comments = false
+			features.Signing = connector.SigningUnsupported
 			// The zone API writes metadata through the zone's BIND backend.
 			// BIND can persist it only with its own, non-hybrid database.
 			hybrid := strings.ToLower(config[prefix+"-hybrid"])
 			if strings.TrimSpace(config[prefix+"-dnssec-db"]) == "" ||
 				hybrid != "" && hybrid != "no" && hybrid != "false" && hybrid != "off" && hybrid != "0" {
-				features.metadataWrite = false
+				features.MetadataWrite = false
 			}
 		default:
 			return backendFeatures{}
@@ -118,17 +119,22 @@ func launchFeatures(backends []string, config map[string]string) backendFeatures
 
 func (c *Client) zoneBackendFeatures(ctx context.Context) backendFeatures {
 	features := c.backendFeatures(ctx)
-	if features.write && !features.comments {
+	if features.Write && !features.Comments {
 		// LMDB gained RRset comments in PowerDNS 5.1. Generic SQL backends
 		// support comments on both supported versions.
 		profile, err := c.Probe(ctx)
-		if err == nil {
-			_, remainder, _ := strings.Cut(strings.TrimPrefix(profile.Version, "v"), ".")
-			minor, _, _ := strings.Cut(remainder, ".")
-			version, err := strconv.Atoi(minor)
-			features.comments = err == nil && version >= 1
+		if err != nil {
+			return features
 		}
+		_, remainder, _ := strings.Cut(profile.Version, ".")
+		minor, _, _ := strings.Cut(remainder, ".")
+		version, err := strconv.ParseUint(minor, 10, 64)
+		if err != nil {
+			return features
+		}
+		features.Comments = version >= 1
 	}
+	features.reusable = features.Signing != ""
 	return features
 }
 
@@ -148,16 +154,16 @@ func zoneCapabilities(kind string, wire zoneMetadataWire, features backendFeatur
 		capabilities.DNSSEC.KeyMetadata = true
 	}
 	ordinary := managedZoneKind(kind)
-	capabilities.Settings = zoneSettingFields(wire, ordinary && features.metadataWrite)
-	capabilities.Actions = zoneActions(kind, wire.TransferPrimaries, features.write)
-	if !ordinary || !features.write {
+	capabilities.Settings = zoneSettingFields(wire, ordinary && features.MetadataWrite)
+	capabilities.Actions = zoneActions(kind, wire.TransferPrimaries, features.Write)
+	if !ordinary || !features.Write {
 		return capabilities
 	}
 
 	capabilities.DeleteZone = true
 	capabilities.UpdateZoneKinds = []string{"native", "primary"}
 	if wire.DNSSEC != nil && !wire.Presigned {
-		capabilities.DNSSEC.Signing = features.signing
+		capabilities.DNSSEC.Signing = features.Signing
 	}
 	if kind == "secondary" {
 		capabilities.UpdateZoneKinds = append(capabilities.UpdateZoneKinds, "secondary")
@@ -168,7 +174,7 @@ func zoneCapabilities(kind string, wire zoneMetadataWire, features backendFeatur
 	capabilities.WriteRRsets = true
 	capabilities.TTL = &connector.TTLCapabilities{Minimum: new(int64(0)), Maximum: new(int64(2147483647))}
 	capabilities.EditSOA = true
-	capabilities.RecordComments = features.comments
+	capabilities.RecordComments = features.Comments
 	capabilities.RecordOptions = []connector.RecordOption{{
 		SettingField: connector.SettingField{Key: disabledRecordKey, Label: "Disabled", Kind: connector.SettingBoolean},
 		Create: &connector.RecordOptionCreation{
@@ -194,13 +200,13 @@ func zoneKindOptions(features backendFeatures) []connector.ZoneKindOption {
 		{ID: "primary", Label: "Primary", Fields: []connector.ZoneCreationField{nameservers}},
 		{ID: "secondary", Label: "Secondary", Fields: []connector.ZoneCreationField{primaries}},
 	}
-	if features.metadataWrite {
+	if features.MetadataWrite {
 		fields := soaCreationFields()
 		for i := range options {
 			options[i].Fields = append(options[i].Fields, fields...)
 		}
 	}
-	if features.signing == connector.SigningSupported {
+	if features.Signing == connector.SigningSupported {
 		field := connector.ZoneCreationField{
 			Key: zoneDNSSECKey, Label: "Enable DNSSEC",
 			Description: "Enter true to enable signing, or leave blank to use the server default.",

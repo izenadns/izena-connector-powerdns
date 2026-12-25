@@ -19,6 +19,10 @@ using the absolute apex from the live response. It excludes root, variants
 and ambiguous names. This does not guarantee propagation to other resolvers,
 DNSSEC key caches or nodes outside the writing registration.
 
+The default limit is 100 requests per second with a burst of 20 per
+origin. Ordinary zone reads can reuse backend feature flags for three
+seconds. Explicit refreshes and write checks always use live data.
+
 ## Development
 
 ```sh

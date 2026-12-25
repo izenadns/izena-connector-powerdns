@@ -2,8 +2,8 @@ github.com/cespare/xxhash/v2 v2.3.0 h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UF
 github.com/cespare/xxhash/v2 v2.3.0/go.mod h1:VGX0DQ3Q6kWi7AoAeZDth3/j3BFtOZR5XLFGgcrjCOs=
 github.com/google/go-cmp v0.7.0 h1:wk8382ETsv4JYUZwIsn6YpYiWiBsYLSJiTsyBybVuN8=
 github.com/google/go-cmp v0.7.0/go.mod h1:pXiqmnSA92OHEEa9HXL2W4E7lf9JzCmGVUdgjX3N/iU=
-github.com/izenadns/izena-connector-interface v0.3.0 h1:cE4GBFZnzr9+HN53+FAfe57MOzeBBCJNaDRD7xQWe1A=
-github.com/izenadns/izena-connector-interface v0.3.0/go.mod h1:c89vk+qUoUtwGApiN+Lz9qyfzto180Pq0OrcV8nu7tQ=
+github.com/izenadns/izena-connector-interface v0.4.0 h1:dMVRswj3mewFtDpBvSXg7bxlkSNCk6IYGXemmcKLgBk=
+github.com/izenadns/izena-connector-interface v0.4.0/go.mod h1:c89vk+qUoUtwGApiN+Lz9qyfzto180Pq0OrcV8nu7tQ=
 github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWDWE=
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
 go.opentelemetry.io/otel v1.47.0 h1:j7ALJ/zgkS7Z6aeJW09p8VC9804bC+PpeTfCD4XPnOM=

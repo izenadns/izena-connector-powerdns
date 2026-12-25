@@ -43,10 +43,19 @@ func Dispatch(ctx context.Context, req abi.Request, exchange func(context.Contex
 		page, err := client.ListZonesPage(ctx, input)
 		return connector.InventoryPage{RecordModel: connector.RecordModelRRsets, Page: page}, err
 	case abi.GetZoneInventory:
-		zone, err := client.getZone(ctx, req.ZoneID, false)
+		zone, err := client.getZone(ctx, req.ZoneID, nil)
 		return abi.ZoneInventory{Zone: zone}, err
 	case abi.GetZone:
-		return client.GetZone(ctx, req.ZoneID)
+		var features backendFeatures
+		if len(req.Input) != 0 && json.Unmarshal(req.Input, &features) != nil {
+			return nil, connector.ErrValidation
+		}
+		zone, err := client.getZone(ctx, req.ZoneID, &features)
+		detail := abi.ZoneDetail{Zone: zone}
+		if err == nil && len(req.Input) == 0 && features.reusable {
+			detail.BackendFeatures, err = abi.Marshal(features)
+		}
+		return detail, err
 	case abi.GetZoneMetadata:
 		return client.GetZoneMetadata(ctx, req.ZoneID)
 	case abi.CheckZoneExists:

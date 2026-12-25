@@ -53,7 +53,8 @@ func (p *Provider) Manifest() abi.Manifest {
 		Inventory:   true,
 		ZoneCache:   true,
 		HTTP: abi.HTTPBinding{
-			URLSetting: baseURLKey, CASetting: caBundleKey,
+			DefaultRateLimit: &abi.RateLimit{Rate: 100, Burst: 20},
+			URLSetting:       baseURLKey, CASetting: caBundleKey,
 			Credentials: []abi.HTTPHeaderCredential{{Header: "X-API-Key", SecretField: credentialKey}},
 		},
 	}

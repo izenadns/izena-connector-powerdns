@@ -56,10 +56,10 @@ func (c *Client) ListZonesPage(ctx context.Context, input connector.PageInput) (
 }
 
 func (c *Client) GetZone(ctx context.Context, id string) (connector.Zone, error) {
-	return c.getZone(ctx, id, true)
+	return c.getZone(ctx, id, &backendFeatures{})
 }
 
-func (c *Client) getZone(ctx context.Context, id string, withCapabilities bool) (connector.Zone, error) {
+func (c *Client) getZone(ctx context.Context, id string, features *backendFeatures) (connector.Zone, error) {
 	if err := validateZoneID(id); err != nil {
 		return connector.Zone{}, err
 	}
@@ -75,8 +75,11 @@ func (c *Client) getZone(ctx context.Context, id string, withCapabilities bool) 
 	if err != nil {
 		return connector.Zone{}, err
 	}
-	if withCapabilities {
-		zone.Capabilities = zoneCapabilities(zone.Kind, wire.zoneMetadataWire, c.zoneBackendFeatures(ctx))
+	if features != nil {
+		if features.Signing == "" {
+			*features = c.zoneBackendFeatures(ctx)
+		}
+		zone.Capabilities = zoneCapabilities(zone.Kind, wire.zoneMetadataWire, *features)
 		if !managedZoneKind(zone.Kind) {
 			// A consumer can exist before it has transferred a zone apex.
 			zone.Capabilities.ViewSOA = slices.ContainsFunc(zone.RRsets, func(rrset connector.RRset) bool {
@@ -129,7 +132,7 @@ func (c *Client) GetZoneMetadata(ctx context.Context, id string) (connector.Zone
 			return connector.ZoneMetadata{}, err
 		}
 		metadata.MutationCapabilitiesUnavailable = err != nil
-		metadata.DeleteZone = features.write
+		metadata.DeleteZone = features.Write
 	}
 	metadata.Actions = zoneActions(metadata.Kind, wire.TransferPrimaries, metadata.DeleteZone)
 	return metadata, nil

@@ -32,6 +32,9 @@ func TestDispatchPowerDNSOperation(t *testing.T) {
 	}) {
 		t.Fatal("Describe did not declare the editable API key as a required secret")
 	}
+	if limit := manifest.HTTP.DefaultRateLimit; limit == nil || limit.Rate != 100 || limit.Burst != 20 {
+		t.Fatalf("unexpected PowerDNS default limit: %+v", limit)
+	}
 	if manifest.HTTP.URLSetting != "base_url" || manifest.HTTP.CASetting != "ca_bundle_pem" ||
 		!slices.Equal(manifest.HTTP.Credentials, []abi.HTTPHeaderCredential{{Header: "X-API-Key", SecretField: "api_key"}}) {
 		t.Fatal("Describe lost the PowerDNS HTTP binding")

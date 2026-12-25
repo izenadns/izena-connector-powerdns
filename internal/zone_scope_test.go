@@ -52,7 +52,7 @@ func TestTransferFactsAcrossZoneReads(t *testing.T) {
 				got = v.Items[0].Transfer
 			case connector.ZoneMetadata:
 				got = v.Transfer
-			case connector.Zone:
+			case abi.ZoneDetail:
 				got = v.Transfer
 			case abi.ZoneInventory:
 				got = v.Zone.Transfer
@@ -61,6 +61,39 @@ func TestTransferFactsAcrossZoneReads(t *testing.T) {
 				t.Fatalf("transfer = %+v, want %+v", got, want)
 			}
 		})
+	}
+}
+
+func TestZoneBackendFeatures(t *testing.T) {
+	var configReads int
+	config := `[{"name":"launch","value":"gpgsql"},{"name":"gpgsql-dnssec","value":"yes"},{"name":"other","value":"discard-me"}]`
+	read := func(kind string, features []byte) abi.ZoneDetail {
+		t.Helper()
+		value, err := Dispatch(t.Context(), abi.Request{Operation: abi.GetZone, ZoneID: "zone-17", Input: features}, func(_ context.Context, req abi.HTTPRequest) (Response, error) {
+			body := `{"id":"zone-17","name":"Dual.Example.","kind":"` + kind + `","rrsets":[]}`
+			if req.Parts[4] == "config" {
+				configReads++
+				body = config
+			}
+			return Response{StatusCode: http.StatusOK, Body: []byte(body)}, nil
+		})
+		detail, ok := value.(abi.ZoneDetail)
+		if err != nil || !ok {
+			t.Fatalf("zone detail %T, error %v", value, err)
+		}
+		return detail
+	}
+	first := read("Native", nil)
+	if !first.Capabilities.WriteRRsets || len(first.BackendFeatures) == 0 || strings.Contains(string(first.BackendFeatures), "discard-me") {
+		t.Fatal("expected only normalized backend features")
+	}
+	secondary := read("Slave", first.BackendFeatures)
+	if secondary.Capabilities.WriteRRsets || !secondary.Capabilities.DeleteZone || configReads != 1 || len(secondary.BackendFeatures) != 0 {
+		t.Fatal("expected fresh zone role without re-reading or renewing server features")
+	}
+	config = `[{"name":"launch","value":"bind"}]`
+	if read("Native", nil).Capabilities.WriteRRsets || configReads != 2 {
+		t.Fatal("live zone read missed a backend change")
 	}
 }
 

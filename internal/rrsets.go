@@ -119,7 +119,7 @@ func (c *Client) requireRRsetWrite(ctx context.Context, zoneID string) error {
 		}
 		return err
 	}
-	if !features.write {
+	if !features.Write {
 		return connector.ErrUnsupported
 	}
 	return nil

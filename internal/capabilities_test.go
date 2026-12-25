@@ -1,12 +1,15 @@
 package internal
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"testing"
 
+	"github.com/izenadns/izena-connector-interface/abi"
 	"github.com/izenadns/izena-connector-interface/connector"
 )
 
@@ -93,7 +96,7 @@ func TestDiscoveryReportsConnectionCatalogAndZoneApplicability(t *testing.T) {
 
 func TestZoneCreationOffersDNSSECWhenSigningIsSupported(t *testing.T) {
 	for _, signing := range []connector.SigningCapability{connector.SigningSupported, connector.SigningUnsupported, connector.SigningUnknown} {
-		for _, kind := range zoneKindOptions(backendFeatures{signing: signing}) {
+		for _, kind := range zoneKindOptions(backendFeatures{Signing: signing}) {
 			advertised := slices.ContainsFunc(kind.Fields, func(field connector.ZoneCreationField) bool {
 				return field.Key == zoneDNSSECKey
 			})
@@ -159,35 +162,48 @@ func TestDiscoveryDisablesWritesWhenBackendCannotBeConfirmed(t *testing.T) {
 }
 
 func TestLMDBCommentsFollowPowerDNSVersion(t *testing.T) {
-	const base = "/api/v1/servers/localhost"
 	for _, test := range []struct {
 		version  string
 		comments bool
+		probes   int
 	}{
-		{"5.0.0", false},
-		{"5.1.0", true},
+		{"5.0.0", false, 1},
+		{"5.1.0", true, 1},
+		{"5.invalid", false, 2},
+		{"unavailable", false, 2},
 	} {
 		t.Run(test.version, func(t *testing.T) {
-			mux := http.NewServeMux()
-			mux.HandleFunc(base, func(w http.ResponseWriter, _ *http.Request) {
-				_ = json.NewEncoder(w).Encode(map[string]string{"daemon_type": "authoritative", "version": test.version})
-			})
-			mux.HandleFunc(base+"/config", func(w http.ResponseWriter, _ *http.Request) {
-				_, _ = w.Write([]byte(`[{"name":"launch","value":"lmdb"}]`))
-			})
-			mux.HandleFunc(base+"/zones/example.test.", func(w http.ResponseWriter, _ *http.Request) {
-				_, _ = w.Write([]byte(`{"id":"example.test.","name":"example.test.","kind":"Native","rrsets":[]}`))
-			})
-			upstream := httptest.NewServer(mux)
-			t.Cleanup(upstream.Close)
-			client, err := NewClient(Config{BaseURL: upstream.URL})
-			if err != nil {
-				t.Fatal(err)
+			var configReads, versionReads int
+			var flags json.RawMessage
+			for _, id := range []string{"example.test.", "sibling.test."} {
+				value, err := Dispatch(t.Context(), abi.Request{Operation: abi.GetZone, ZoneID: id, Input: flags}, func(_ context.Context, req abi.HTTPRequest) (Response, error) {
+					var body string
+					switch {
+					case len(req.Parts) == 4:
+						versionReads++
+						if test.version == "unavailable" {
+							return Response{StatusCode: http.StatusServiceUnavailable}, nil
+						}
+						body = fmt.Sprintf(`{"daemon_type":"authoritative","version":%q}`, test.version)
+					case req.Parts[4] == "config":
+						configReads++
+						body = `[{"name":"launch","value":"lmdb"}]`
+					default:
+						body = fmt.Sprintf(`{"id":%q,"name":%q,"kind":"Native","rrsets":[]}`, id, id)
+					}
+					return Response{StatusCode: http.StatusOK, Body: []byte(body)}, nil
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				detail := value.(abi.ZoneDetail)
+				if caps := detail.Capabilities; caps == nil || !caps.WriteRRsets || caps.RecordComments != test.comments {
+					t.Fatalf("LMDB zone capabilities = %+v", caps)
+				}
+				flags = detail.BackendFeatures
 			}
-			zone, err := client.GetZone(t.Context(), "example.test.")
-			caps := zone.Capabilities
-			if err != nil || caps == nil || !caps.WriteRRsets || caps.RecordComments != test.comments {
-				t.Fatalf("LMDB zone capabilities = %+v, %v", caps, err)
+			if configReads != test.probes || versionReads != test.probes {
+				t.Fatalf("config and version reads = %d, %d, want %d each", configReads, versionReads, test.probes)
 			}
 		})
 	}
